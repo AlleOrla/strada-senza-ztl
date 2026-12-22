@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Strada senza ZTL</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0b4ea2">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Senza ZTL">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icona-192.png">
+<link rel="apple-touch-icon" href="icona-192.png">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* Pannello a sinistra, mappa a destra; sul telefono mappa sopra e pannello sotto. Colori della segnaletica italiana. */
+:root{
+  --carta:#fff; --fondo:#eef2f6; --testo:#15233a; --grigio:#5a6880; --riga:#d5dde7;
+  --blu:#0b4ea2; --rosso:#c8102e; --rosso-chiaro:#fdecee; --verde:#0a7a4b; --verde-chiaro:#e5f5ed; --giallo-chiaro:#fff5d6; --giallo:#7a5600;
+  --font:"Overpass","Segoe UI",system-ui,sans-serif; color-scheme:light;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:16px/1.45 var(--font);color:var(--testo);background:var(--fondo);display:flex}
+#pannello{width:400px;flex:none;height:100%;overflow-y:auto;background:var(--carta);padding:20px;display:flex;flex-direction:column;gap:16px;border-right:1px solid var(--riga)}
+#mappa{flex:1;min-width:0;height:100%}
+header{display:flex;gap:12px;align-items:center}
+.segnale{width:38px;height:38px;border-radius:50%;border:6px solid var(--rosso);background:#fff;flex:none}
+h1{font-size:23px;font-weight:800;margin:0;line-height:1.1}
+h2{font-size:16px;font-weight:800;margin:0 0 6px}
+p{margin:0}
+form{display:flex;flex-direction:column;gap:12px}
+.campo{position:relative}
+label{display:block;font-weight:600;font-size:14px;margin-bottom:4px}
+input{width:100%;font:inherit;padding:10px 12px;border:1px solid #9aa8bb;border-radius:6px;background:#fff;color:inherit}
+button{font:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #7fb0ee;outline-offset:1px}
+.primario{background:var(--blu);color:#fff;border:0;border-radius:6px;padding:12px;font-weight:600}
+.primario:disabled{opacity:.6;cursor:wait}
+.link{background:none;border:0;color:var(--blu);padding:4px 0;text-decoration:underline;font-size:14px;text-align:left}
+.lista{position:absolute;z-index:1200;left:0;right:0;top:100%;background:#fff;border:1px solid #9aa8bb;border-radius:6px;margin:2px 0 0;padding:0;list-style:none;max-height:260px;overflow:auto;box-shadow:0 6px 18px #15233a2e}
+.lista:empty{display:none}
+.lista button{display:block;width:100%;text-align:left;border:0;background:none;padding:9px 12px;border-bottom:1px solid var(--riga)}
+.lista button:hover,.lista button:focus{background:var(--fondo)}
+.lista small{display:block;color:var(--grigio)}
+#esito{display:flex;flex-direction:column;gap:14px}
+.stato{padding:12px 14px;border-radius:6px;font-weight:600}
+.ok{background:var(--verde-chiaro);color:#07563a}.no{background:var(--rosso-chiaro);color:#8f0b20}.attesa{background:var(--fondo)}
+.nota{background:var(--giallo-chiaro);color:var(--giallo);padding:10px 14px;border-radius:6px;font-size:15px}
+.tempo{font-size:30px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
+.sotto{color:var(--grigio);font-size:15px}
+.zona{border-top:1px solid var(--riga);padding:9px 0}
+.zona b{display:block}
+.azioni{display:flex;flex-direction:column;gap:8px}
+.azioni a,.azioni button{display:block;text-align:center;border:1px solid var(--blu);color:var(--blu);background:#fff;border-radius:6px;padding:10px;text-decoration:none;font-weight:600}
+ol{margin:8px 0 0;padding-left:26px;font-size:15px}ol li{padding:4px 0}
+summary{cursor:pointer;font-weight:600}
+footer{margin-top:auto;font-size:13px;color:var(--grigio);display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--riga);padding-top:12px}
+.punto{width:18px;height:18px;border-radius:50%;border:4px solid #fff;box-shadow:0 1px 5px #0008}
+.leaflet-container{font:14px/1.4 var(--font)}
+@media(max-width:760px){body{flex-direction:column}#mappa{order:-1;flex:none;height:42%}#pannello{width:100%;height:58%;border:0;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}}
+/* guida: mappa a tutto schermo, istruzione in alto, tempi in basso */
+#guida{display:none}
+.in-guida #pannello{display:none}
+.in-guida #mappa{height:100%!important;flex:1}
+.in-guida .leaflet-control-zoom{display:none}
+.in-guida #guida{display:flex;flex-direction:column;justify-content:space-between;position:fixed;inset:0;z-index:1500;pointer-events:none}
+#guida>div{pointer-events:auto}
+#istruzione{background:var(--blu);color:#fff;padding:calc(14px + env(safe-area-inset-top)) 18px 14px}
+#istruzione b{display:block;font-size:34px;line-height:1.1;font-variant-numeric:tabular-nums}
+#istruzione span{font-size:20px;line-height:1.25;font-weight:600}
+#allarme{background:var(--rosso);color:#fff;padding:14px 18px;font-size:20px;font-weight:800}
+#allarme:empty{display:none}
+#piede{background:#fff;padding:12px 16px calc(12px + env(safe-area-inset-bottom));display:flex;gap:10px;align-items:center;box-shadow:0 -2px 12px #15233a2e}
+#piede p{flex:1;font-weight:800;font-size:20px;line-height:1.2;font-variant-numeric:tabular-nums}
+#piede small{display:block;font-size:14px;font-weight:400;color:var(--grigio)}
+#piede button{min-height:48px;border-radius:6px;padding:0 14px;font-weight:600;border:1px solid var(--blu);background:#fff;color:var(--blu)}
+#piede #termina{background:var(--rosso);border-color:var(--rosso);color:#fff}
+#ricentra{align-self:flex-end;margin:auto 14px 14px;pointer-events:auto;min-height:48px;border:0;border-radius:24px;padding:0 20px;background:var(--blu);color:#fff;font-weight:600;box-shadow:0 2px 8px #0006}
+#ricentra[hidden]{display:none}
+.freccia{width:34px;height:34px;filter:drop-shadow(0 1px 3px #0009)}
+</style>
+</head>
+<body>
+<main id="pannello">
+  <header><div class="segnale" aria-hidden="true"></div><h1>Strada senza ZTL</h1></header>
+  <form id="modulo" autocomplete="off">
+    <div class="campo"><label for="da">Partenza</label><input id="da" placeholder="La mia posizione"><ul class="lista" id="lista-da"></ul>
+      </div>
+    <div class="campo"><label for="a">Destinazione</label><input id="a" placeholder="Indirizzo o luogo"><ul class="lista" id="lista-a"></ul></div>
+    <button class="primario" id="vai">Trova la strada</button>
+  </form>
+  <section id="esito" aria-live="polite"></section>
+  <footer>
+    <p>I segnali sulla strada valgono sempre più di questa mappa: ZTL nuove, spostate o mai registrate possono mancare.</p>
+    <p>Zone © OpenStreetMap, aggiornate al <span id="data"></span>. Gli indirizzi cercati vengono inviati a Photon e Valhalla per trovare il percorso.</p>
+  </footer>
+</main>
+<div id="mappa"></div>
+<div id="guida">
+  <div><div id="istruzione"><b></b><span></span></div><div id="allarme" role="alert"></div></div>
+  <button type="button" id="ricentra" hidden>Ricentra</button>
+  <div id="piede"><p></p><button type="button" id="voce">Voce sì</button><button type="button" id="termina">Termina</button></div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
+<script id="dati" type="application/json">__DATI__</script>
+<script>
+const D = JSON.parse(document.getElementById('dati').textContent);
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+$('data').textContent = D.date.split('-').reverse().join('/');
+
+/* ---------- geometria: punti [lat, lon], distanze in metri ---------- */
+const LAT = 111320, kLon = lat => LAT * Math.cos(lat * Math.PI / 180);
+const dist = (a, b) => Math.hypot((a[0] - b[0]) * LAT, (a[1] - b[1]) * kLon((a[0] + b[0]) / 2));
+function vicino(p, a, b) {               // punto del segmento a-b più vicino a p
+  const k = kLon(p[0]), ax = (a[1] - p[1]) * k, ay = (a[0] - p[0]) * LAT, dx = (b[1] - a[1]) * k, dy = (b[0] - a[0]) * LAT;
+  const l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l)) : 0;
+  return { d: Math.hypot(ax + t * dx, ay + t * dy), p: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t] };
+}
+function dentroAnello(p, r) {
+  let s = false;
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++)
+    if ((r[i][0] > p[0]) !== (r[j][0] > p[0]) && p[1] < (r[j][1] - r[i][1]) * (p[0] - r[i][0]) / (r[j][0] - r[i][0]) + r[i][1]) s = !s;
+  return s;
+}
+const nelBox = (p, z) => p[0] >= z.bbox[0] && p[1] >= z.bbox[1] && p[0] <= z.bbox[2] && p[1] <= z.bbox[3];
+const dentro = (p, z) => nelBox(p, z) && z.outer.some(r => dentroAnello(p, r)) && !z.inner.some(r => dentroAnello(p, r));
+function bordo(p, z) {
+  let m = { d: Infinity };
+  for (const r of [...z.outer, ...z.inner]) for (let i = 1; i < r.length; i++) { const v = vicino(p, r[i - 1], r[i]); if (v.d < m.d) m = v; }
+  return m;
+}
+const profondita = (p, z) => dentro(p, z) ? bordo(p, z).d : -1;
+function campiona(linea, passo) {
+  const out = [];
+  for (let i = 1; i < linea.length; i++) {
+    const a = linea[i - 1], b = linea[i], n = Math.max(1, Math.ceil(dist(a, b) / passo));
+    for (let k = 0; k < n; k++) out.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]);
+  }
+  out.push(linea[linea.length - 1]);
+  return out;
+}
+class Griglia {                          // indice per "quanto dista questo punto dal percorso?"
+  constructor(punti) { this.g = new Map(); punti.forEach(p => { const k = this.k(p, 0, 0); (this.g.get(k) || this.g.set(k, []).get(k)).push(p); }); }
+  k(p, i, j) { return (Math.floor(p[0] * 2000) + i) + ',' + (Math.floor(p[1] * 1500) + j); }
+  entro(p, m) { for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) for (const q of this.g.get(this.k(p, i, j)) || []) if (dist(p, q) <= m) return true; return false; }
+}
+
+const ZTL = D.zones.filter(z => z.kind === 'ztl'), LEZ = D.zones.filter(z => z.kind === 'lez');
+D.streets.forEach(s => {
+  const c = campiona(s.l, 6);
+  s.mid = c[Math.floor(c.length / 2)];
+  s.prove = [.3, .5, .7].map(f => c[Math.min(c.length - 1, Math.round(f * (c.length - 1)))]);
+});
+
+/* ---------- mappa ---------- */
+const mappa = L.map('mappa', { zoomControl: false, preferCanvas: true }).setView([42.4, 12.6], 6); mappa.setMaxZoom(19);
+L.control.zoom({ position: 'topright' }).addTo(mappa);
+L.maplibreGL({ style: 'https://tiles.openfreemap.org/styles/bright', attribution: '© OpenStreetMap, OpenFreeMap, OpenMapTiles' }).addTo(mappa);
+const permessi = new Set();
+const nomeZona = z => z.name + (z.town && !z.name.includes(z.town) ? ', ' + z.town : '');
+function stileZona(z) {
+  if (z.kind === 'lez') return { color: '#b98900', weight: 1, dashArray: '4 5', fillOpacity: .03 };
+  return permessi.has(z.id) ? { color: '#0a7a4b', weight: 2, fillOpacity: .1, dashArray: null } : { color: '#c8102e', weight: 1.5, fillOpacity: .2, dashArray: null };
+}
+D.zones.forEach(z => {
+  z.layer = L.polygon([...z.outer, ...z.inner], stileZona(z)).addTo(mappa)
+    .bindPopup(() => `<b>${esc(nomeZona(z))}</b><br>${esc(z.hours || (z.kind === 'ztl' ? 'Orari non registrati' : 'Limiti in base alla classe ambientale dell\'auto'))}`);
+});
+const strato = L.layerGroup().addTo(mappa);
+const segna = (p, colore, testo) => L.marker(p, { icon: L.divIcon({ className: '', html: `<div class="punto" style="background:${colore}"></div>`, iconSize: [18, 18] }), title: testo }).addTo(strato);
+
+/* ---------- ricerca indirizzi ---------- */
+const scelti = { da: null, a: null };
+async function cerca(q) {
+  const c = mappa.getZoom() > 8 ? mappa.getCenter() : null;
+  const u = 'https://photon.komoot.io/api/?limit=6&bbox=6.6,35.4,18.6,47.1&q=' + encodeURIComponent(q) + (c ? `&lat=${c.lat.toFixed(2)}&lon=${c.lng.toFixed(2)}` : '');
+  const r = await fetch(u);
+  if (!r.ok) throw new Error('La ricerca degli indirizzi non risponde. Riprova tra poco.');
+  return (await r.json()).features.filter(f => f.properties.countrycode === 'IT').map(f => {
+    const p = f.properties, via = [p.street, p.housenumber].filter(Boolean).join(' ');
+    const nome = p.name || via, resto = [...new Set([p.name && via, p.district, p.city, p.county].filter(x => x && x !== nome))].join(', ');
+    return { nome, resto, p: [f.geometry.coordinates[1], f.geometry.coordinates[0]] };
+  });
+}
+for (const id of ['da', 'a']) {
+  let timer, giro = 0;
+  const lista = $('lista-' + id);
+  $(id).addEventListener('input', () => {
+    scelti[id] = null; clearTimeout(timer); const mio = ++giro, q = $(id).value.trim();
+    if (q.length < 3) { lista.innerHTML = ''; return; }
+    timer = setTimeout(async () => {
+      try {
+        const t = await cerca(q);
+        if (mio !== giro) return;
+        lista.innerHTML = '';
+        t.forEach(x => {
+          const b = document.createElement('button');
+          b.type = 'button'; b.innerHTML = `${esc(x.nome)}<small>${esc(x.resto)}</small>`;
+          b.onclick = () => { giro++; scelti[id] = x; $(id).value = x.nome + (x.resto ? ', ' + x.resto : ''); lista.innerHTML = ''; };
+          const li = document.createElement('li'); li.append(b); lista.append(li);
+        });
+      } catch { /* il messaggio arriva premendo il pulsante */ }
+    }, 350);
+  });
+  $(id).addEventListener('keydown', e => { if (e.key === 'Escape') lista.innerHTML = ''; });
+  $(id).addEventListener('focusout', () => setTimeout(() => { if (!$(id).parentNode.contains(document.activeElement)) lista.innerHTML = ''; }, 200));
+  $(id).chiudi = () => { giro++; clearTimeout(timer); lista.innerHTML = ''; };
+}
+const posizione = () => new Promise((si, no) => {
+  if (!navigator.geolocation) return no(new Error('Questo browser non fornisce la posizione. Scrivi l\'indirizzo di partenza.'));
+  navigator.geolocation.getCurrentPosition(g => si([g.coords.latitude, g.coords.longitude]),
+    e => no(new Error(e.code === 1 ? 'Non ho il permesso di leggere la posizione. Attivalo nelle impostazioni del browser, oppure scrivi l\'indirizzo di partenza.' : 'Posizione non disponibile. Riprova all\'aperto, oppure scrivi l\'indirizzo di partenza.')),
+    { enableHighAccuracy: true, timeout: 15000 });
+});
+
+/* ---------- percorso ---------- */
+function decodifica(s) {
+  const out = []; let i = 0, a = 0, b = 0;
+  const n = () => { let r = 0, h = 0, c; do { c = s.charCodeAt(i++) - 63; r |= (c & 31) << h; h += 5; } while (c >= 32); return r & 1 ? ~(r >> 1) : r >> 1; };
+  while (i < s.length) { a += n(); b += n(); out.push([a / 1e6, b / 1e6]); }
+  return out;
+}
+const pausa = ms => new Promise(r => setTimeout(r, ms));
+/* Limiti del servizio: 100 vertici e 10 km di perimetro per i poligoni, più 50 punti */
+const quadrato = p => { const x = 3 / LAT, y = 3 / kLon(p[0]); return [[-x, -y], [-x, y], [x, y], [x, -y], [-x, -y]].map(([a, o]) => [p[0] + a, p[1] + o]); };
+function limiti({ nuclei = [], varchi = [] }) {
+  const poli = [], punti = []; let v = 0, m = 0;
+  for (const anello of nuclei) {
+    let l = 0; for (let i = 1; i < anello.length; i++) l += dist(anello[i - 1], anello[i]);
+    if (v + anello.length > 95 || m + l > 9500) continue;
+    v += anello.length; m += l; poli.push(anello);
+  }
+  for (const p of varchi) {
+    if (v + 5 <= 98 && m + 24 <= 9700) { v += 5; m += 24; poli.push(quadrato(p)); }
+    else if (punti.length < 50) punti.push({ lat: p[0], lon: p[1] });
+  }
+  return { ...(poli.length && { exclude_polygons: poli.map(r => r.map(p => [+p[1].toFixed(6), +p[0].toFixed(6)])) }), ...(punti.length && { exclude_locations: punti }) };
+}
+async function chiediPercorso(da, a, blocchi = {}, mezzo = 'auto') {
+  const corpo = { locations: [da, a].map(p => ({ lat: p[0], lon: p[1] })), costing: mezzo, directions_options: { language: 'it-IT' }, ...limiti(blocchi) };
+  for (let prova = 0; ; prova++) {
+    let r;
+    try { r = await fetch('https://valhalla1.openstreetmap.de/route', { method: 'POST', body: JSON.stringify(corpo) }); }
+    catch { if (prova < 2) { await pausa(1500); continue; } throw new Error('Il servizio dei percorsi non risponde. Controlla la connessione e riprova.'); }
+    if (r.ok) {
+      const t = (await r.json()).trip, g = t.legs[0];
+      return { linea: decodifica(g.shape), min: t.summary.time / 60, km: t.summary.length, passi: g.maneuvers };
+    }
+    if ((r.status === 429 || r.status >= 500) && prova < 3) { await pausa(1500 * (prova + 1)); continue; }
+    const e = await r.json().catch(() => ({}));
+    if (e.error_code === 442 || e.error_code === 171) return null;       // nessuna strada possibile
+    throw new Error('Il servizio dei percorsi ha rifiutato la richiesta (' + (e.error || r.status) + ').');
+  }
+}
+/* In quali zone entra il percorso, e in quale punto */
+function controlla(linea, esenti) {
+  const c = campiona(linea, 7), zone = [], ambientali = [], vie = [];
+  const b = [90, 180, -90, -180];
+  c.forEach(p => { b[0] = Math.min(b[0], p[0]); b[1] = Math.min(b[1], p[1]); b[2] = Math.max(b[2], p[0]); b[3] = Math.max(b[3], p[1]); });
+  const tocca = z => z.bbox[0] <= b[2] && z.bbox[2] >= b[0] && z.bbox[1] <= b[3] && z.bbox[3] >= b[1];
+  for (const z of ZTL) {
+    if (esenti.has(z.id) || !tocca(z)) continue;
+    const ingressi = []; let prima = false;
+    for (const p of c) { const ora = nelBox(p, z) && profondita(p, z) > z.soglia + 3; if (ora && !prima) ingressi.push(p); prima = ora; }
+    if (ingressi.length) zone.push({ z, ingressi });
+  }
+  for (const z of LEZ) if (tocca(z) && c.some(p => dentro(p, z))) ambientali.push(z);
+  const g = new Griglia(c);
+  for (const s of D.streets) {
+    const m = s.mid;
+    if (m[0] < b[0] - .001 || m[0] > b[2] + .001 || m[1] < b[1] - .001 || m[1] > b[3] + .001) continue;
+    if (s.prove.filter(p => g.entro(p, 7)).length === 3 && dist(s.l[0], s.l[s.l.length - 1]) > 14) vie.push(s);
+  }
+  return { zone, ambientali, vie, griglia: g };
+}
+async function percorsoSicuro(da, a, esenti, base) {
+  const nuclei = [], varchi = new Map(), viste = new Set();
+  let r = base, ctrl = controlla(base.linea, esenti);
+  const chiudi = p => { const k = p[0].toFixed(5) + p[1].toFixed(5); if (varchi.has(k)) return false; varchi.set(k, p); return true; };
+  for (let giro = 0; giro < 18 && (ctrl.zone.length || ctrl.vie.length); giro++) {
+    let nuovi = 0;
+    for (const { z, ingressi } of ctrl.zone) {
+      if (!viste.has(z.id)) { viste.add(z.id); if (z.core.length) { nuclei.push(...z.core); nuovi++; } }
+      for (const p of ingressi) {
+        const g = z.gates.map(q => ({ q, d: dist(p, q) })).filter(x => x.d < 130).sort((x, y) => x.d - y.d).slice(0, 5);
+        const n = g.filter(x => chiudi(x.q)).length;
+        nuovi += n; if (!n && chiudi(p)) nuovi++;        // varco sfuggito ai dati: chiude il punto d'ingresso
+      }
+    }
+    ctrl.vie.forEach(s => { if (chiudi(s.mid)) nuovi++; });
+    if (!nuovi) break;
+    const c = campiona(r.linea, 60), lista = [...varchi.values()];
+    if (lista.length > 55) { const d = new Map(lista.map(v => [v, Math.min(...c.map(q => dist(q, v)))])); lista.sort((x, y) => d.get(x) - d.get(y)); }
+    const n = await chiediPercorso(da, a, { nuclei, varchi: lista });
+    if (!n) return { r: null, ctrl, pulito: false };
+    r = n; ctrl = controlla(r.linea, esenti);
+  }
+  return { r, ctrl, pulito: !ctrl.zone.length && !ctrl.vie.length };
+}
+/* Punti fuori dalla zona dove fermarsi, dal più vicino alla destinazione */
+function puntiFuori(dest, bloccanti, esenti) {
+  const attive = ZTL.filter(z => !esenti.has(z.id) && (bloccanti.includes(z) || bordo(dest, z).d < 2500));
+  const libero = q => !attive.some(z => dentro(q, z));
+  const giro = (p, m) => [0, 45, 90, 135, 180, 225, 270, 315].map(g => [p[0] + m * Math.cos(g * Math.PI / 180) / LAT, p[1] + m * Math.sin(g * Math.PI / 180) / kLon(p[0])]);
+  let cand = [];
+  for (const z of attive) for (const anello of z.outer) for (const p of campiona(anello, 40)) cand.push(...giro(p, 30));
+  cand = cand.map(q => ({ q, d: dist(q, dest) })).sort((x, y) => x.d - y.d);
+  const out = [];
+  for (const { q } of cand) {
+    if (out.some(o => dist(o, q) < (out.length < 4 ? 180 : 350)) || !libero(q)) continue;
+    if (giro(q, 120).filter(libero).length < 4) continue;     // striscia chiusa tra due ZTL, per esempio l'Arno a Firenze
+    out.push(q);
+    if (out.length === 12) break;
+  }
+  return out;
+}
+/* ---------- interfaccia ---------- */
+const durata = m => m < 60 ? Math.max(1, Math.round(m)) + ' min' : Math.floor(m / 60) + ' h ' + String(Math.round(m % 60)).padStart(2, '0') + ' min';
+const km = k => k < 1 ? Math.round(k * 100) * 10 + ' m' : k.toLocaleString('it-IT', { maximumFractionDigits: 1 }) + ' km';
+const attesa = t => { $('esito').innerHTML = `<p class="stato attesa">${esc(t)}</p>`; };
+function errore(t) { $('esito').innerHTML = `<p class="stato no">${esc(t)}</p>`; }
+let ultimo = null;
+
+/* Entro 25 m dal bordo può essere solo un errore del GPS: prima prova a restare fuori, poi considera la partenza dentro la zona */
+async function trova(da, a, avanza = () => {}) {
+  const dentroOra = ZTL.filter(z => !permessi.has(z.id) && dentro(da.p, z));
+  const certe = dentroOra.filter(z => profondita(da.p, z) > 25);
+  const base = await chiediPercorso(da.p, a.p);
+  if (!base) throw new Error('Non trovo una strada tra questi due punti.');
+  const incerta = certe.length < dentroOra.length;
+  const primo = await tenta(da, a, base, certe, incerta ? 3 : 12, avanza);
+  return incerta && !(primo.res && primo.res.pulito) ? tenta(da, a, base, dentroOra, 12, avanza) : primo;
+}
+async function tenta(da, a, base, parteDa, tentativi, avanza) {
+  const esenti = new Set([...permessi, ...parteDa.map(z => z.id)]);
+  const bloccanti = ZTL.filter(z => !esenti.has(z.id) && dentro(a.p, z));
+  const normale = controlla(base.linea, permessi);
+  let res = null, arrivo = a.p;
+  if (!bloccanti.length) res = await percorsoSicuro(da.p, a.p, esenti, base);
+  if (!res || !res.pulito) {
+    // la destinazione è dentro una ZTL, oppure ci si arriva solo passando da una ZTL
+    const attorno = bloccanti.length ? bloccanti : (res ? res.ctrl.zone.map(x => x.z) : []);
+    for (const q of puntiFuori(a.p, attorno, esenti).slice(0, tentativi)) {
+      avanza('La destinazione è dentro una ZTL. Cerco dove fermarti appena fuori…');
+      const b = await chiediPercorso(da.p, q); if (!b) continue;
+      const t = await percorsoSicuro(da.p, q, esenti, b);
+      if (t.pulito) { res = t; arrivo = t.r.linea[t.r.linea.length - 1]; break; }
+    }
+  }
+  const aPiedi = arrivo !== a.p ? await chiediPercorso(arrivo, a.p, {}, 'pedestrian').catch(() => null) : null;
+  return { da, a, base, normale, res, arrivo, aPiedi, bloccanti, parteDa, esenti };
+}
+async function calcola() {
+  $('vai').disabled = true; strato.clearLayers();
+  try {
+    attesa('Cerco una strada fuori dalle ZTL…');
+    ultimo = await trova(scelti.da, scelti.a, attesa);
+    mostra(ultimo);
+  } catch (e) { errore(e.message); }
+  $('vai').disabled = false;
+}
+
+function mostra({ da, a, base, normale, res, arrivo, aPiedi, parteDa }) {
+  const r = res && res.r, ok = res && res.pulito, h = [];
+  const passaggi = r ? campiona(r.linea, 150) : [];
+  const buchi = r ? D.gaps.filter(g => dist([g[1], g[2]], a.p) < 4000 || passaggi.some(q => dist(q, [g[1], g[2]]) < 1200)).map(g => g[0]) : [];
+  const cambiata = normale.zone.length || normale.vie.length || aPiedi;
+  if (cambiata) L.polyline(base.linea, { color: '#5a6880', weight: 4, opacity: .7, dashArray: '3 8' }).addTo(strato).bindPopup('Percorso normale, senza evitare le ZTL');
+  if (r) { L.polyline(r.linea, { color: '#fff', weight: 9 }).addTo(strato); L.polyline(r.linea, { color: ok ? '#0b4ea2' : '#c8102e', weight: 6 }).addTo(strato); }
+  if (aPiedi) L.polyline(aPiedi.linea, { color: '#0a7a4b', weight: 5, dashArray: '1 9' }).addTo(strato);
+  segna(da.p, '#0b4ea2', 'Partenza'); segna(a.p, '#15233a', 'Destinazione'); if (aPiedi) segna(arrivo, '#0a7a4b', 'Lascia qui l\'auto');
+  mappa.fitBounds(L.latLngBounds([...(r || base).linea, a.p]).pad(.12), { animate: false });
+
+  if (!r || !ok) h.push('<p class="stato no">Non ho trovato una strada che eviti tutte le ZTL. Non seguire questo percorso senza aver controllato i varchi.</p>');
+  else if (aPiedi) h.push('<p class="stato ok">La destinazione è dentro una ZTL. Ti porto appena fuori, poi prosegui a piedi.</p>');
+  else if (parteDa.length) h.push('<p class="stato nota">Parti da dentro una ZTL: il tratto per uscirne non è controllato. Una volta fuori, la strada evita le altre ZTL registrate.</p>');
+  else if (buchi.length) h.push(`<p class="stato nota">Non posso dirti se questa strada è sicura: non ho i dati sulle ZTL di ${buchi.map(esc).join(', ')}. Controlla il sito del Comune e i cartelli prima di entrare in centro.</p>`);
+  else if (!ZTL.some(z => dentro(a.p, z) || bordo(a.p, z).d < 5000)) h.push(`<p class="stato nota">${cambiata ? 'Lungo la strada evito le ZTL registrate. ' : ''}Vicino alla destinazione non ho nessuna ZTL registrata, ma potrebbe essercene una che manca nei dati. Se arrivi in un centro storico, guarda i cartelli.</p>`);
+  else if (permessi.size) h.push('<p class="stato ok">Questa strada evita le ZTL registrate, tranne quelle in cui hai detto di poter entrare.</p>');
+  else h.push(`<p class="stato ok">${cambiata ? 'Questa strada evita le ZTL registrate.' : 'La strada normale non entra in nessuna ZTL registrata.'}</p>`);
+  if (r) {
+    const diff = Math.round(r.min - base.min);
+    h.push(`<div><div class="tempo">${durata(r.min)}</div><p class="sotto">${km(r.km)}${ok && cambiata && !aPiedi ? (diff > 0 ? `, ${diff} min in più del percorso normale` : ', stesso tempo del percorso normale') : ''}. Tempi senza traffico.</p>`
+      + (aPiedi ? `<p>Poi ${durata(aPiedi.min)} a piedi (${km(aPiedi.km)}). <a href="https://www.google.com/maps/search/parcheggio/@${arrivo[0].toFixed(5)},${arrivo[1].toFixed(5)},16z" target="_blank" rel="noopener">Cerca un parcheggio lì vicino</a></p>` : '') + '</div>');
+  }
+
+  if (r && ok) h.push('<button type="button" class="primario" id="avvia">Avvia la guida</button>');
+  const avvisi = [];
+  if (parteDa.length) avvisi.push(`ZTL da cui parti: ${parteDa.map(z => esc(nomeZona(z))).join('; ')}.`);
+  const c = r ? controlla(r.linea, new Set(ZTL.map(z => z.id))) : { ambientali: [] };
+  if (c.ambientali.length) avvisi.push(`Passi in una zona con limiti ambientali: ${[...new Set(c.ambientali.map(nomeZona))].map(esc).join('; ')}. Controlla se la classe Euro della tua auto può circolare.`);
+  if (r) {
+    if (buchi.length && (aPiedi || parteDa.length)) avvisi.push(`Non ho i dati sulle ZTL di ${buchi.map(esc).join(', ')}: lì guarda bene i cartelli.`);
+  }
+  avvisi.forEach(t => h.push(`<p class="nota">${t}</p>`));
+
+  if (r && ok) h.push(`<div class="azioni"><a href="${linkGoogle(r, base, da.p)}" target="_blank" rel="noopener">Apri in Google Maps</a><button type="button" id="gpx">Scarica il percorso (GPX)</button></div>
+    <p class="sotto">Google Maps riceve le tappe del percorso ma può ricalcolare la strada tra una e l'altra: controlla che non rientri in una zona rossa. Il GPX, in app come OsmAnd, segue la linea esatta.</p>`);
+
+  const zone = new Map(normale.zone.map(x => [x.z.id, x.z])); permessi.forEach(id => zone.set(id, ZTL.find(z => z.id === id)));
+  if (zone.size || normale.vie.length) {
+    h.push('<div><h2>ZTL sul percorso normale</h2><p class="sotto">Le evito a qualsiasi ora. Gli orari vengono da OpenStreetMap e possono essere sbagliati: verificali prima di entrare.</p>' + [...zone.values()].map(z => `<div class="zona"><b>${esc(nomeZona(z))}</b><span class="sotto">${esc(z.hours || 'Orari non registrati')}</span><br><button type="button" class="link" data-zona="${z.id}">${permessi.has(z.id) ? 'Torna a evitarla' : 'Posso entrarci, usala'}</button></div>`).join('')
+      + [...new Set(normale.vie.map(s => s.n || 'Strada senza nome'))].map(n => `<div class="zona"><b>${esc(n)}</b><span class="sotto">Strada riservata a chi ha il permesso</span></div>`).join('') + '</div>');
+  }
+  if (r) h.push(`<details><summary>Indicazioni passo passo</summary><ol>${r.passi.map(m => `<li>${esc(m.instruction)}${m.length ? ` <span class="sotto">${km(m.length)}</span>` : ''}</li>`).join('')}</ol></details>`);
+  $('esito').innerHTML = h.join('');
+  if ($('avvia')) $('avvia').onclick = avviaGuida;
+  $('pannello').scrollTop = innerWidth <= 760 ? $('esito').offsetTop - $('pannello').offsetTop - 12 : 0;
+  if ($('gpx')) $('gpx').onclick = () => scaricaGpx(r.linea);
+}
+$('esito').addEventListener('click', e => {
+  const id = e.target.dataset && e.target.dataset.zona; if (!id) return;
+  permessi.has(id) ? permessi.delete(id) : permessi.add(id);
+  const z = ZTL.find(z => z.id === id); z.layer.setStyle(stileZona(z)); calcola();
+});
+function linkGoogle(r, base, partenza) {
+  // tappe a metà dei tratti vicini a una ZTL o diversi dal percorso normale, così Google ha poco spazio per tagliare dentro
+  const g = new Griglia(campiona(base.linea, 15)), fine = r.linea[r.linea.length - 1];
+  const vicine = ZTL.filter(z => { const m = [(z.bbox[0] + z.bbox[2]) / 2, (z.bbox[1] + z.bbox[3]) / 2]; return r.linea.some(p => dist(p, m) < 5000); });
+  const t = r.passi.map(m => r.linea[Math.floor((m.begin_shape_index + m.end_shape_index) / 2)])
+    .filter(p => dist(p, partenza) > 200 && dist(p, fine) > 200 && (!g.entro(p, 30) || vicine.some(z => bordo(p, z).d < 1200)));
+  while (t.length > 8) {                  // toglie la tappa più vicina alla precedente
+    let k = 1; for (let i = 2; i < t.length; i++) if (dist(t[i], t[i - 1]) < dist(t[k], t[k - 1])) k = i; t.splice(k, 1);
+  }
+  const f = p => p[0].toFixed(5) + ',' + p[1].toFixed(5);
+  return 'https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=' + f(partenza) + '&destination=' + f(fine) + (t.length ? '&waypoints=' + encodeURIComponent(t.map(f).join('|')) : '');
+}
+function scaricaGpx(linea) {
+  const x = '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Strada senza ZTL" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>Percorso senza ZTL</name><trkseg>'
+    + linea.map(p => `<trkpt lat="${p[0]}" lon="${p[1]}"/>`).join('') + '</trkseg></trk></gpx>';
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([x], { type: 'application/gpx+xml' })); a.download = 'percorso-senza-ztl.gpx'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+$('modulo').addEventListener('submit', async e => {
+  e.preventDefault(); $('da').chiudi(); $('a').chiudi(); document.activeElement.blur();
+  if (scelti.da && scelti.da.gps) scelti.da = null;          // la posizione va riletta ogni volta
+  try {
+    for (const id of ['da', 'a']) if (!scelti[id]) {
+      const q = $(id).value.trim();
+      if (!q && id === 'a') return errore('Scrivi dove vuoi andare.');
+      if (!q || q === 'La mia posizione') {
+        attesa('Cerco la tua posizione…');
+        scelti.da = { nome: 'La mia posizione', resto: '', p: await posizione(), gps: true }; continue;
+      }
+      attesa('Cerco gli indirizzi…');
+      const t = await cerca(q);
+      if (!t.length) return errore(`Non trovo "${q}". Prova ad aggiungere la città.`);
+      scelti[id] = t[0]; $(id).value = t[0].nome + (t[0].resto ? ', ' + t[0].resto : '');
+    }
+  } catch (x) { return errore(x.message === 'Failed to fetch' ? 'La ricerca degli indirizzi non risponde. Controlla la connessione.' : x.message); }
+  calcola();
+});
+
+/* ---------- guida GPS ---------- */
+let guida = null, voce = true;
+function parla(testo) {
+  if (!voce || !('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance(testo); u.lang = 'it-IT';
+  speechSynthesis.cancel(); speechSynthesis.speak(u);
+}
+function prepara(r) {                    // distanza progressiva di ogni punto del percorso
+  const cum = [0]; for (let i = 1; i < r.linea.length; i++) cum.push(cum[i - 1] + dist(r.linea[i - 1], r.linea[i]));
+  return { r, cum, tot: cum[cum.length - 1], i: 0, s: 0, detti: new Set() };
+}
+/* Dove sono lungo il percorso: guarda prima il tratto davanti, poi tutto il resto */
+function aggancia(g, p) {
+  const L_ = g.r.linea, prova = (da, a) => {
+    let m = { d: Infinity };
+    for (let i = Math.max(1, da); i < Math.min(L_.length, a); i++) { const v = vicino(p, L_[i - 1], L_[i]); if (v.d < m.d - .5) m = { d: v.d, i, s: g.cum[i - 1] + dist(L_[i - 1], v.p) }; }
+    return m;
+  };
+  let fine = g.i; while (fine < L_.length && g.cum[fine] < g.s + 600) fine++;
+  const qui = prova(g.i - 3, fine + 2);
+  return qui.d < 35 ? qui : [qui, prova(1, L_.length)].sort((a, b) => a.d - b.d)[0];
+}
+const arrotonda = m => m >= 1000 ? (m / 1000).toLocaleString('it-IT', { maximumFractionDigits: 1 }) + ' km' : (m >= 100 ? Math.round(m / 50) * 50 : Math.round(m / 10) * 10) + ' m';
+const aVoce = m => m >= 950 ? (Math.round(m / 100) / 10).toLocaleString('it-IT') + (m < 1050 ? ' chilometro' : ' chilometri') : Math.round(m / 50) * 50 + ' metri';
+
+function disegnaGuida() {
+  strato.clearLayers(); const g = guida;
+  L.polyline(g.t.r.linea, { color: '#fff', weight: 12 }).addTo(strato); L.polyline(g.t.r.linea, { color: '#0b4ea2', weight: 8 }).addTo(strato);
+  segna(g.fine, g.aPiedi ? '#0a7a4b' : '#15233a', 'Arrivo');
+}
+function avviaGuida() {
+  if (!navigator.geolocation) return errore('Questo browser non fornisce la posizione: la guida non può partire.');
+  const u = ultimo;
+  guida = { t: prepara(u.res.r), fine: u.aPiedi ? u.arrivo : u.a.p, aPiedi: u.aPiedi, esenti: new Set(u.esenti), segui: true, fuori: 0, ultimoRicalcolo: 0, avvisate: new Set(), davanti: 0 };
+  document.body.classList.add('in-guida'); mappa.invalidateSize(); disegnaGuida();
+  $('istruzione').children[0].textContent = ''; $('istruzione').children[1].textContent = 'Cerco il segnale GPS…'; $('allarme').textContent = ''; $('piede').firstElementChild.innerHTML = ''; $('ricentra').hidden = true;
+  mappa.setView(u.da.p, 17, { animate: false });
+  parla('Guida avviata. Segui sempre i cartelli.');
+  guida.watch = navigator.geolocation.watchPosition(aggiorna, e => {
+    $('istruzione').children[1].textContent = e.code === 1 ? 'Manca il permesso per la posizione. Attivalo nelle impostazioni del browser.' : 'Segnale GPS assente…';
+  }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
+  tieniAcceso();
+}
+async function tieniAcceso() { try { if (guida && navigator.wakeLock) guida.schermo = await navigator.wakeLock.request('screen'); } catch { /* non disponibile */ } }
+document.addEventListener('visibilitychange', () => { if (guida && !document.hidden) tieniAcceso(); });
+function fermaGuida() {
+  if (!guida) return;
+  navigator.geolocation.clearWatch(guida.watch); if (guida.schermo) guida.schermo.release().catch(() => {});
+  if (guida.io) guida.io.remove();
+  guida = null; document.body.classList.remove('in-guida'); mappa.invalidateSize(); strato.clearLayers(); mostra(ultimo);
+}
+$('termina').onclick = () => { if ('speechSynthesis' in window) speechSynthesis.cancel(); fermaGuida(); };
+$('voce').onclick = () => { voce = !voce; $('voce').textContent = voce ? 'Voce sì' : 'Voce no'; if (!voce && 'speechSynthesis' in window) speechSynthesis.cancel(); };
+$('ricentra').onclick = () => { guida.segui = true; $('ricentra').hidden = true; if (guida.p) mappa.setView(guida.p, 17); };
+mappa.on('dragstart', () => { if (guida) { guida.segui = false; $('ricentra').hidden = false; } });
+
+function aggiorna(pos) {
+  const g = guida; if (!g) return;
+  const p = [pos.coords.latitude, pos.coords.longitude], prec = pos.coords.accuracy || 20, prima = g.p;
+  if (prima && dist(prima, p) > 6) g.dir = Math.atan2((p[1] - prima[1]) * kLon(p[0]), (p[0] - prima[0]) * LAT);
+  if (pos.coords.heading != null && !isNaN(pos.coords.heading) && pos.coords.speed > 1.5) g.dir = pos.coords.heading * Math.PI / 180;
+  g.p = p; const vel = pos.coords.speed || 0, gradi = (g.dir || 0) * 180 / Math.PI;
+  const html = `<svg class="freccia" viewBox="0 0 34 34" style="transform:rotate(${gradi}deg)"><path d="M17 2 29 31 17 24 5 31Z" fill="#0b4ea2" stroke="#fff" stroke-width="3" stroke-linejoin="round"/></svg>`;
+  if (!g.io) g.io = L.marker(p, { icon: L.divIcon({ className: '', html, iconSize: [34, 34] }), zIndexOffset: 1000 }).addTo(mappa);
+  else { g.io.setLatLng(p); g.io.setIcon(L.divIcon({ className: '', html, iconSize: [34, 34] })); }
+  if (g.segui) mappa.setView(p, Math.max(mappa.getZoom(), 16));
+
+  const a = aggancia(g.t, p), lontano = a.d > Math.max(35, prec);
+  controllaZtl(g, p, prec, a.d);
+  if (prec > 80) { $('istruzione').children[1].textContent = 'Segnale GPS debole…'; return; }
+  g.fuori = lontano ? g.fuori + 1 : 0;
+  if (lontano) { if (g.fuori >= 3) ricalcola(g, p); return; }
+
+  g.t.i = a.i; g.t.s = a.s;
+  const resta = g.t.tot - a.s, min = g.t.r.min * resta / g.t.tot;
+  if (resta < 30) {
+    const testo = g.aPiedi ? `Sei arrivato. Lascia qui l'auto e prosegui a piedi per ${aVoce(g.aPiedi.km * 1000)}.` : 'Sei arrivato.';
+    parla(testo); fermaGuida(); $('esito').insertAdjacentHTML('afterbegin', `<p class="stato ok">${esc(testo)}</p>`); return;
+  }
+  const passi = g.t.r.passi, k = passi.findIndex((m, j) => j > 0 && g.t.cum[m.begin_shape_index] > a.s + 3), m = passi[k];
+  const d = g.t.cum[m.begin_shape_index] - a.s, frase = m.instruction;
+  $('istruzione').children[0].textContent = arrotonda(d); $('istruzione').children[1].textContent = frase;
+  const ora = new Date(Date.now() + min * 60000).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  $('piede').firstElementChild.innerHTML = `${durata(min)}<small>${km(resta / 1000)}, arrivo ${ora}</small>`;
+  const vicina = Math.max(50, vel * 6), media = vel > 19 ? 900 : 350;
+  if (d <= vicina) { if (!g.t.detti.has(k + 'v')) { g.t.detti.add(k + 'v'); g.t.detti.add(k + 'm'); parla(m.verbal_pre_transition_instruction || frase); } }
+  else if (d <= media && d > vicina * 1.6 && !g.t.detti.has(k + 'm')) { g.t.detti.add(k + 'm'); parla(`Tra ${aVoce(d)}, ${frase[0].toLowerCase()}${frase.slice(1)}`); }
+}
+/* Allarme se sei entrato in una ZTL, o se fuori percorso ne hai una davanti */
+function controllaZtl(g, p, prec, scarto) {
+  if (prec > 60) return;
+  for (const id of [...g.esenti]) {        // uscito da una ZTL senza permesso: da ora va evitata di nuovo
+    const z = !permessi.has(id) && ZTL.find(x => x.id === id);
+    if (z && !dentro(p, z) && bordo(p, z).d > 40) { g.esenti.delete(id); g.avvisate.delete(id); }
+  }
+  const evita = ZTL.filter(z => !permessi.has(z.id) && !g.esenti.has(z.id));
+  const qui = evita.find(z => profondita(p, z) > Math.max(25, prec));
+  let testo = '';
+  if (qui) {
+    testo = `Sei dentro una ZTL registrata: ${nomeZona(qui)}.`;
+    if (!g.avvisate.has(qui.id)) { g.avvisate.add(qui.id); parla('Attenzione. ' + testo); }
+  } else if (scarto > 25 && g.dir != null) {
+    const q = m => [p[0] + m * Math.cos(g.dir) / LAT, p[1] + m * Math.sin(g.dir) / kLon(p[0])];
+    const z = evita.find(z => [60, 120, 180].some(m => profondita(q(m), z) > 10));
+    if (z) { testo = `ZTL davanti a te: ${nomeZona(z)}. Non proseguire dritto.`; if (Date.now() - g.davanti > 20000) { g.davanti = Date.now(); parla('Attenzione. ZTL davanti a te. Non proseguire dritto.'); } }
+  }
+  $('allarme').textContent = testo;
+}
+async function ricalcola(g, p) {
+  if (g.occupato || Date.now() - g.ultimoRicalcolo < 8000) return;
+  g.occupato = true; $('istruzione').children[0].textContent = ''; $('istruzione').children[1].textContent = 'Fuori percorso. Cerco un\'altra strada senza ZTL…';
+  try {
+    const n = await trova({ p }, { p: g.fine });
+    if (guida !== g) return;
+    if (n.res && n.res.pulito && !n.aPiedi) {
+      g.t = prepara(n.res.r); g.esenti = n.esenti; g.fuori = 0; disegnaGuida(); parla('Nuovo percorso.');
+    } else { $('istruzione').children[1].textContent = 'Da qui non trovo una strada che eviti le ZTL. Accosta e controlla la mappa.'; parla('Da qui non trovo una strada che eviti le ZTL. Accosta appena puoi.'); }
+  } catch { if (guida === g) $('istruzione').children[1].textContent = 'Fuori percorso e senza connessione. Torna sulla linea blu.'; }
+  g.occupato = false; g.ultimoRicalcolo = Date.now();
+}
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
