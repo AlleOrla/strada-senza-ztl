@@ -272,7 +272,7 @@ for el in raw["elements"]:
     mid = ln[len(ln) // 2]
     if any(depth(mid, z) >= 0 for z in ztl):
         continue
-    ln = [[round(a, 5), round(b, 5)] for a, b in simplify(ln, 3)]
+    ln = [[round(a, 6), round(b, 6)] for a, b in simplify(ln, .5)]   # precise: vanno confrontate con il percorso
     streets.append({"n": t.get("name", ""), "l": ln, "z": 1 if "zone:traffic" in t else 0})
 
 # ---------- 5. buchi ----------

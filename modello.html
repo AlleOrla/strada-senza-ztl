@@ -141,23 +141,48 @@ function campiona(linea, passo) {
   const out = [];
   for (let i = 1; i < linea.length; i++) {
     const a = linea[i - 1], b = linea[i], n = Math.max(1, Math.ceil(dist(a, b) / passo));
-    for (let k = 0; k < n; k++) out.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]);
+    for (let k = 0; k < n; k++) out.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n, i]);   // il terzo valore è il segmento
   }
-  out.push(linea[linea.length - 1]);
+  const u = linea[linea.length - 1]; out.push([u[0], u[1], linea.length - 1]);
   return out;
 }
 class Griglia {                          // indice per "quanto dista questo punto dal percorso?"
   constructor(punti) { this.g = new Map(); punti.forEach(p => { const k = this.k(p, 0, 0); (this.g.get(k) || this.g.set(k, []).get(k)).push(p); }); }
   k(p, i, j) { return (Math.floor(p[0] * 2000) + i) + ',' + (Math.floor(p[1] * 1500) + j); }
+  sopra(p, linea, m) {                   // il punto sta sulla linea del percorso, non solo accanto?
+    for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) for (const q of this.g.get(this.k(p, i, j)) || []) if (q[2] && dist(p, q) < 12 && vicino(p, linea[q[2] - 1], linea[q[2]]).d <= m) return true;
+    return false;
+  }
   entro(p, m) { for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) for (const q of this.g.get(this.k(p, i, j)) || []) if (dist(p, q) <= m) return true; return false; }
 }
 
 const ZTL = D.zones.filter(z => z.kind === 'ztl'), LEZ = D.zones.filter(z => z.kind === 'lez');
 D.streets.forEach(s => {
-  const c = campiona(s.l, 6);
-  s.mid = c[Math.floor(c.length / 2)];
-  s.prove = [.3, .5, .7].map(f => c[Math.min(c.length - 1, Math.round(f * (c.length - 1)))]);
+  s.c = campiona(s.l, 6);
+  s.mid = s.c[Math.floor(s.c.length / 2)];
 });
+const distaVia = (p, s) => Math.min(...s.l.slice(1).map((q, i) => vicino(p, s.l[i], q).d));
+/* Strade riservate da cui si parte: quella sotto l'auto e quelle collegate, entro 1 km */
+function vieDiPartenza(p, inizio) {
+  const attorno = D.streets.filter(s => dist(p, s.mid) < 1000), prese = attorno.filter(s => distaVia(p, s) < 20 || distaVia(inizio, s) < 4);
+  for (const s of prese) for (const x of attorno)
+    if (!prese.includes(x) && [s.l[0], s.l[s.l.length - 1]].some(q => distaVia(q, x) < 12) | [x.l[0], x.l[x.l.length - 1]].some(q => distaVia(q, s) < 12)) prese.push(x);
+  return prese;
+}
+/* Tratto di strada riservata percorso davvero: basta un pezzo, non serve percorrerla tutta */
+function trattoPercorso(s, g, linea) {
+  const fine = linea[linea.length - 1];
+  let da = -1, meglio = null;
+  for (let i = 0; i <= s.c.length; i++) {
+    if (i < s.c.length && g.sopra(s.c[i], linea, 2.5)) { if (da < 0) da = i; continue; }
+    if (da >= 0 && (!meglio || i - da > meglio[1] - meglio[0])) meglio = [da, i];
+    da = -1;
+  }
+  if (!meglio) return null;
+  const [x, y] = meglio, metri = dist(s.c[x], s.c[y - 1]), intera = y - x >= s.c.length * .7 && dist(s.l[0], s.l[s.l.length - 1]) > 14;
+  const arrivaQui = distaVia(fine, s) < 4 && dist(fine, s.l[0]) > 10 && dist(fine, s.l[s.l.length - 1]) > 10;
+  return intera || metri > 20 || arrivaQui ? s.c[Math.floor((x + y - 1) / 2)] : null;
+}
 
 /* ---------- mappa ---------- */
 const mappa = L.map('mappa', { zoomControl: false, preferCanvas: true }).setView([42.4, 12.6], 6); mappa.setMaxZoom(19);
@@ -275,8 +300,10 @@ function controlla(linea, esenti) {
   const g = new Griglia(c);
   for (const s of D.streets) {
     const m = s.mid;
-    if (m[0] < b[0] - .001 || m[0] > b[2] + .001 || m[1] < b[1] - .001 || m[1] > b[3] + .001) continue;
-    if (s.prove.filter(p => g.entro(p, 7)).length === 3 && dist(s.l[0], s.l[s.l.length - 1]) > 14) vie.push(s);
+    if (m[0] < b[0] - .01 || m[0] > b[2] + .01 || m[1] < b[1] - .01 || m[1] > b[3] + .01) continue;
+    if (esenti.has(s)) continue;
+    const punto = trattoPercorso(s, g, linea);
+    if (punto) vie.push({ s, punto });
   }
   return { zone, ambientali, vie, griglia: g };
 }
@@ -294,7 +321,7 @@ async function percorsoSicuro(da, a, esenti, base) {
         nuovi += n; if (!n && chiudi(p)) nuovi++;        // varco sfuggito ai dati: chiude il punto d'ingresso
       }
     }
-    ctrl.vie.forEach(s => { if (chiudi(s.mid)) nuovi++; });
+    ctrl.vie.forEach(v => { if (chiudi(v.punto)) nuovi++; });
     if (!nuovi) break;
     const c = campiona(r.linea, 60), lista = [...varchi.values()];
     if (lista.length > 55) { const d = new Map(lista.map(v => [v, Math.min(...c.map(q => dist(q, v)))])); lista.sort((x, y) => d.get(x) - d.get(y)); }
@@ -305,16 +332,19 @@ async function percorsoSicuro(da, a, esenti, base) {
   return { r, ctrl, pulito: !ctrl.zone.length && !ctrl.vie.length };
 }
 /* Punti fuori dalla zona dove fermarsi, dal più vicino alla destinazione */
-function puntiFuori(dest, bloccanti, esenti) {
+function puntiFuori(dest, bloccanti, esenti, daVie) {
   const attive = ZTL.filter(z => !esenti.has(z.id) && (bloccanti.includes(z) || bordo(dest, z).d < 2500));
   const libero = q => !attive.some(z => dentro(q, z));
   const giro = (p, m) => [0, 45, 90, 135, 180, 225, 270, 315].map(g => [p[0] + m * Math.cos(g * Math.PI / 180) / LAT, p[1] + m * Math.sin(g * Math.PI / 180) / kLon(p[0])]);
+  const vie = D.streets.filter(s => !esenti.has(s) && dist(dest, s.mid) < 1800);
   let cand = [];
+  if (daVie) for (const s of vie) for (const p of campiona(s.l, 40)) cand.push(...giro(p, 30));
   for (const z of attive) for (const anello of z.outer) for (const p of campiona(anello, 40)) cand.push(...giro(p, 30));
   cand = cand.map(q => ({ q, d: dist(q, dest) })).sort((x, y) => x.d - y.d);
   const out = [];
   for (const { q } of cand) {
-    if (out.some(o => dist(o, q) < (out.length < 4 ? 180 : 350)) || !libero(q)) continue;
+    if (out.some(o => dist(o, q) < (out.length < 4 ? 180 : 350)) || !libero(q) || vie.some(s => distaVia(q, s) < 12)) continue;
+    if (daVie && vie.filter(s => dist(q, s.mid) < 120).length > 4) continue;     // in mezzo alle strade riservate
     if (giro(q, 120).filter(libero).length < 4) continue;     // striscia chiusa tra due ZTL, per esempio l'Arno a Firenze
     out.push(q);
     if (out.length === 12) break;
@@ -334,12 +364,20 @@ async function trova(da, a, avanza = () => {}) {
   const certe = dentroOra.filter(z => profondita(da.p, z) > 25);
   const base = await chiediPercorso(da.p, a.p);
   if (!base) throw new Error('Non trovo una strada tra questi due punti.');
-  const incerta = certe.length < dentroOra.length;
-  const primo = await tenta(da, a, base, certe, incerta ? 3 : 12, avanza);
-  return incerta && !(primo.res && primo.res.pulito) ? tenta(da, a, base, dentroOra, 12, avanza) : primo;
+  const vie = vieDiPartenza(da.p, base.linea[0]), incerta = certe.length < dentroOra.length || vie.length > 0;
+  const primo = await tenta(da, a, base, certe, [], incerta ? 3 : 12, avanza);
+  const riuscito = x => x.res && x.res.pulito;
+  if (riuscito(primo)) return primo;
+  // via libera ma circondata da strade riservate: per uscire bisogna per forza percorrerne qualcuna
+  const chiusa = D.streets.filter(s => dist(da.p, s.mid) < 200).length >= 4;
+  const uscita = chiusa ? D.streets.filter(s => { const d = dist(da.p, s.mid); return d < 1000 && d < dist(a.p, s.mid); }) : [];
+  const secondo = incerta ? await tenta(da, a, base, dentroOra, vie, 12, avanza) : primo;
+  if (riuscito(secondo) || !uscita.length) return secondo;
+  const terzo = await tenta(da, a, base, dentroOra, [...new Set([...vie, ...uscita])], 12, avanza);
+  return riuscito(terzo) ? terzo : secondo;
 }
-async function tenta(da, a, base, parteDa, tentativi, avanza) {
-  const esenti = new Set([...permessi, ...parteDa.map(z => z.id)]);
+async function tenta(da, a, base, parteDa, parteVie, tentativi, avanza) {
+  const esenti = new Set([...permessi, ...parteDa.map(z => z.id), ...parteVie]);
   const bloccanti = ZTL.filter(z => !esenti.has(z.id) && dentro(a.p, z));
   const normale = controlla(base.linea, permessi);
   let res = null, arrivo = a.p;
@@ -347,15 +385,15 @@ async function tenta(da, a, base, parteDa, tentativi, avanza) {
   if (!res || !res.pulito) {
     // la destinazione è dentro una ZTL, oppure ci si arriva solo passando da una ZTL
     const attorno = bloccanti.length ? bloccanti : (res ? res.ctrl.zone.map(x => x.z) : []);
-    for (const q of puntiFuori(a.p, attorno, esenti).slice(0, tentativi)) {
-      avanza('La destinazione è dentro una ZTL. Cerco dove fermarti appena fuori…');
+    for (const q of puntiFuori(a.p, attorno, esenti, !bloccanti.length && res && res.ctrl.vie.length > 0).slice(0, tentativi)) {
+      avanza('La destinazione è in una zona riservata. Cerco dove fermarti appena fuori…');
       const b = await chiediPercorso(da.p, q); if (!b) continue;
       const t = await percorsoSicuro(da.p, q, esenti, b);
       if (t.pulito) { res = t; arrivo = t.r.linea[t.r.linea.length - 1]; break; }
     }
   }
   const aPiedi = arrivo !== a.p ? await chiediPercorso(arrivo, a.p, {}, 'pedestrian').catch(() => null) : null;
-  return { da, a, base, normale, res, arrivo, aPiedi, bloccanti, parteDa, esenti };
+  return { da, a, base, normale, res, arrivo, aPiedi, bloccanti, parteDa, parteVie, esenti };
 }
 async function calcola() {
   $('vai').disabled = true; strato.clearLayers();
@@ -367,7 +405,7 @@ async function calcola() {
   $('vai').disabled = false;
 }
 
-function mostra({ da, a, base, normale, res, arrivo, aPiedi, parteDa }) {
+function mostra({ da, a, base, normale, res, arrivo, aPiedi, bloccanti, parteDa, parteVie }) {
   const r = res && res.r, ok = res && res.pulito, h = [];
   const passaggi = r ? campiona(r.linea, 150) : [];
   const buchi = r ? D.gaps.filter(g => dist([g[1], g[2]], a.p) < 4000 || passaggi.some(q => dist(q, [g[1], g[2]]) < 1200)).map(g => g[0]) : [];
@@ -379,8 +417,11 @@ function mostra({ da, a, base, normale, res, arrivo, aPiedi, parteDa }) {
   mappa.fitBounds(L.latLngBounds([...(r || base).linea, a.p]).pad(.12), { animate: false });
 
   if (!r || !ok) h.push('<p class="stato no">Non ho trovato una strada che eviti tutte le ZTL. Non seguire questo percorso senza aver controllato i varchi.</p>');
+  else if (aPiedi && buchi.length) h.push(`<p class="stato nota">La destinazione è in una zona riservata. Ti porto fuori dalle strade vietate che conosco, poi prosegui a piedi. Di ${buchi.map(esc).join(', ')} però ho solo dati parziali: controlla i cartelli.</p>`);
+  else if (aPiedi && !bloccanti.length) h.push('<p class="stato ok">Alla destinazione si arriva solo da strade riservate. Ti porto appena fuori, poi prosegui a piedi.</p>');
   else if (aPiedi) h.push('<p class="stato ok">La destinazione è dentro una ZTL. Ti porto appena fuori, poi prosegui a piedi.</p>');
   else if (parteDa.length) h.push('<p class="stato nota">Parti da dentro una ZTL: il tratto per uscirne non è controllato. Una volta fuori, la strada evita le altre ZTL registrate.</p>');
+  else if (parteVie.length) h.push('<p class="stato nota">Parti da una zona con strade riservate a chi ha il permesso: il tratto per uscirne non è controllato. Poi la strada evita le ZTL registrate.</p>');
   else if (buchi.length) h.push(`<p class="stato nota">Non posso dirti se questa strada è sicura: non ho i dati sulle ZTL di ${buchi.map(esc).join(', ')}. Controlla il sito del Comune e i cartelli prima di entrare in centro.</p>`);
   else if (!ZTL.some(z => dentro(a.p, z) || bordo(a.p, z).d < 5000)) h.push(`<p class="stato nota">${cambiata ? 'Lungo la strada evito le ZTL registrate. ' : ''}Vicino alla destinazione non ho nessuna ZTL registrata, ma potrebbe essercene una che manca nei dati. Se arrivi in un centro storico, guarda i cartelli.</p>`);
   else if (permessi.size) h.push('<p class="stato ok">Questa strada evita le ZTL registrate, tranne quelle in cui hai detto di poter entrare.</p>');
@@ -394,10 +435,11 @@ function mostra({ da, a, base, normale, res, arrivo, aPiedi, parteDa }) {
   if (r && ok) h.push('<button type="button" class="primario" id="avvia">Avvia la guida</button>');
   const avvisi = [];
   if (parteDa.length) avvisi.push(`ZTL da cui parti: ${parteDa.map(z => esc(nomeZona(z))).join('; ')}.`);
+  if (parteVie.length && (aPiedi || parteDa.length)) avvisi.push('Parti da una zona con strade riservate a chi ha il permesso: il tratto per uscirne non è controllato.');
   const c = r ? controlla(r.linea, new Set(ZTL.map(z => z.id))) : { ambientali: [] };
   if (c.ambientali.length) avvisi.push(`Passi in una zona con limiti ambientali: ${[...new Set(c.ambientali.map(nomeZona))].map(esc).join('; ')}. Controlla se la classe Euro della tua auto può circolare.`);
   if (r) {
-    if (buchi.length && (aPiedi || parteDa.length)) avvisi.push(`Non ho i dati sulle ZTL di ${buchi.map(esc).join(', ')}: lì guarda bene i cartelli.`);
+    if (buchi.length && !aPiedi && (parteDa.length || parteVie.length)) avvisi.push(`Non ho i dati sulle ZTL di ${buchi.map(esc).join(', ')}: lì guarda bene i cartelli.`);
   }
   avvisi.forEach(t => h.push(`<p class="nota">${t}</p>`));
 
@@ -407,7 +449,7 @@ function mostra({ da, a, base, normale, res, arrivo, aPiedi, parteDa }) {
   const zone = new Map(normale.zone.map(x => [x.z.id, x.z])); permessi.forEach(id => zone.set(id, ZTL.find(z => z.id === id)));
   if (zone.size || normale.vie.length) {
     h.push('<div><h2>ZTL sul percorso normale</h2><p class="sotto">Le evito a qualsiasi ora. Gli orari vengono da OpenStreetMap e possono essere sbagliati: verificali prima di entrare.</p>' + [...zone.values()].map(z => `<div class="zona"><b>${esc(nomeZona(z))}</b><span class="sotto">${esc(z.hours || 'Orari non registrati')}</span><br><button type="button" class="link" data-zona="${z.id}">${permessi.has(z.id) ? 'Torna a evitarla' : 'Posso entrarci, usala'}</button></div>`).join('')
-      + [...new Set(normale.vie.map(s => s.n || 'Strada senza nome'))].map(n => `<div class="zona"><b>${esc(n)}</b><span class="sotto">Strada riservata a chi ha il permesso</span></div>`).join('') + '</div>');
+      + [...new Set(normale.vie.map(v => v.s.n || 'Strada senza nome'))].map(n => `<div class="zona"><b>${esc(n)}</b><span class="sotto">Strada riservata a chi ha il permesso</span></div>`).join('') + '</div>');
   }
   if (r) h.push(`<details><summary>Indicazioni passo passo</summary><ol>${r.passi.map(m => `<li>${esc(m.instruction)}${m.length ? ` <span class="sotto">${km(m.length)}</span>` : ''}</li>`).join('')}</ol></details>`);
   $('esito').innerHTML = h.join('');
